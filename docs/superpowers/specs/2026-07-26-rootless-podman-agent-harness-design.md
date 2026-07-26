@@ -130,6 +130,7 @@ The named volume defaults to `claudecodex-podman-state` and contains:
 - Proxy-owned Codex OAuth/config root: `/home/agent/.codex/claude-code-proxy` via `CCP_CONFIG_DIR`.
 - Proxy OAuth tokens: `/home/agent/.codex/claude-code-proxy/codex/auth.json`.
 - Proxy state/logs: `/home/agent/.local/state/claude-code-proxy` via `XDG_STATE_HOME`.
+- Non-sensitive XDG application configuration: `/home/agent/.local/xdg-config` via `XDG_CONFIG_HOME`, leaving `~/.config` unused and masked.
 
 The OAuth command mounts the state volume but does not mount `/workspace`. It uses the headless device-code flow so no browser profile or localhost callback port is required inside the container.
 
@@ -256,7 +257,6 @@ package.json
 package-lock.json
 claudecodex
 container/entrypoint.sh
-container/claude-safe-settings.json
 container/config-diff.sh
 .env.example
 .gitignore
