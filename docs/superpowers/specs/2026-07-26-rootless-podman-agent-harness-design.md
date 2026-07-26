@@ -27,7 +27,7 @@ The project is created from scratch. The reference repository is analytical inpu
 3. Use the proxy's Codex OAuth device-code flow. The proxy does not reuse native Codex credentials.
 4. Default to `gpt-5.6-sol` with `max` reasoning effort and a configurable 372,000-token context window.
 5. Keep the proxy on container loopback only. Publish no host port.
-6. Keep normal Claude Code permission prompts. Never add `--dangerously-skip-permissions` by default.
+6. Keep normal Claude Code permission prompts. Never add `--dangerously-skip-permissions` by default. The explicitly user-authorized `--allow-dangerously-skip-permissions` may pass through because it exposes an option without activating bypass at launch.
 7. Disable all inherited Claude configuration and instruction sources by default. Trust requires an explicit launch flag.
 8. Persist container-local state in one named volume. Mount no host home, secrets, keys, browser profile, container-engine socket, or cloud credential directory.
 
@@ -59,7 +59,7 @@ The upstream proxy warns that it is an unofficial subscription client and may ca
 
 A single `Containerfile` builds an amd64 image with:
 
-- Base image: `docker.io/library/node:22-bookworm-slim@sha256:8607a9064d4a571140998ae9e52a3b3fcf9cff361d04642d5971e6cd76d39e27`.
+- Base image: `docker.io/library/node:22-trixie-slim@sha256:4653dc205e772d0200f195ff333fe45157c5aa19385eab098f2af0517f982498`. Trixie is required because the checksum-verified proxy 0.1.25 binary requires GLIBC 2.39; the pinned image provides GLIBC 2.41.
 - Claude Code `2.1.220`, installed from a committed npm lockfile. Published npm integrity at design time: `sha512-ogBrvwkqF9f8okmnXKxmRNHuvtFxFEffe5pWdqOV3iQDxlUOKirFqnyWC7NGXXnDA4WkkbPH8pvSbwyCR2Auyw==`.
 - `claude-code-proxy` `0.1.25`, downloaded as the Linux amd64 release archive and verified against SHA-256 `87d07bd4d993e6ee0f353b3489fb88cff646c44b139fd2af327226bdfe15f4e0`.
 - Minimal runtime tools: Bash, CA certificates, curl, Git, OpenSSH client, jq, ripgrep, procps, and `tini`.
@@ -175,7 +175,8 @@ Normal runs include:
 - `--cap-drop=ALL`
 - `--security-opt=no-new-privileges`
 - private PID, IPC, and UTS namespaces
-- bounded process count
+- limits of 512 PIDs, 8 GiB memory, and 4 CPUs
+- disabled Podman log persistence (`--log-driver=none`); proxy diagnostics remain in the state volume
 - writable tmpfs only for `/tmp` and `/run`
 - no host networking
 - no published ports

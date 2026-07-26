@@ -12,7 +12,7 @@
 
 - Work only in `/home/samuel/projects/claudecodex-podman` on branch `design/rootless-podman-harness`; never implement on `main`.
 - Initial runtime target is Linux/amd64 and rootless Podman 5.x.
-- Pin the base image to `docker.io/library/node:22-bookworm-slim@sha256:8607a9064d4a571140998ae9e52a3b3fcf9cff361d04642d5971e6cd76d39e27`.
+- Pin the base image to `docker.io/library/node:22-trixie-slim@sha256:4653dc205e772d0200f195ff333fe45157c5aa19385eab098f2af0517f982498`.
 - Pin Claude Code to `2.1.220` through `package-lock.json`.
 - Pin `claude-code-proxy` to `0.1.25` and verify archive SHA-256 `87d07bd4d993e6ee0f353b3489fb88cff646c44b139fd2af327226bdfe15f4e0`.
 - Do not install the native Codex CLI.
@@ -20,7 +20,7 @@
 - Do not use `curl | sh`, unverified downloads, host-home mounts, private-key copies, browser-profile mounts, cloud-credential mounts, host networking, published ports, privileged mode, devices, or container-engine sockets.
 - Keep proxy-owned OAuth under `~/.codex/claude-code-proxy`, Claude state under `~/.claude`, and all mutable runtime state in one named volume mounted at `/home/agent`.
 - Default to `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, `claude --safe-mode`, normal permission prompts, GPT-5.6-sol, max effort, and a 372,000-token context setting.
-- Reject `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, permission mode `bypass`, and nonzero `CLAUDECODEX_SKIP_PERMISSIONS`.
+- Reject `--dangerously-skip-permissions`, every explicit `--permission-mode` option, and nonzero `CLAUDECODEX_SKIP_PERMISSIONS`. Permit the user-authorized `--allow-dangerously-skip-permissions`, which does not activate bypass by default.
 - Keep proxy traffic capture disabled.
 - OAuth is an operator gate; tests may verify missing-auth failure but must not start or fake a real provider login.
 
@@ -263,6 +263,9 @@ assert_contains "$out" '--userns=keep-id:uid=1000,gid=1000'
 assert_contains "$out" '--read-only'
 assert_contains "$out" '--cap-drop=ALL'
 assert_contains "$out" '--security-opt=no-new-privileges'
+assert_contains "$out" '--memory=8g'
+assert_contains "$out" '--cpus=4'
+assert_contains "$out" '--log-driver=none'
 assert_contains "$out" "$TMP/work:/workspace:Z,rw"
 assert_contains "$out" 'claudecodex-podman-state:/home/agent:Z,U'
 assert_not_contains "$out" "$HOME:/home"
@@ -432,16 +435,16 @@ ensure_volume() {
 }
 
 reject_dangerous_args() {
-  local previous= arg
+  local arg
   for arg in "${PASSTHRU[@]}"; do
     case "$arg" in
-      --dangerously-skip-permissions|--allow-dangerously-skip-permissions|--permission-mode=bypass)
-        die "dangerous Claude permission flag is forbidden: $arg" ;;
+      --permission-mode|--permission-mode=*)
+        die "permission-mode overrides are forbidden: $arg"
+        ;;
+      --dangerously-skip-permissions)
+        die "dangerous Claude permission flag is forbidden: $arg"
+        ;;
     esac
-    if [[ "$previous" == --permission-mode && "$arg" == bypass ]]; then
-      die 'dangerous Claude permission mode is forbidden: bypass'
-    fi
-    previous=$arg
   done
 }
 
@@ -455,7 +458,8 @@ container_command() {
     --userns=keep-id:uid=1000,gid=1000
     --read-only --read-only-tmpfs=false
     --cap-drop=ALL --security-opt=no-new-privileges
-    --pids-limit=512 --pid=private --ipc=private --uts=private
+    --pids-limit=512 --memory=8g --cpus=4 --log-driver=none
+    --pid=private --ipc=private --uts=private
     --network "$network"
     --tmpfs /tmp:rw,nosuid,nodev,size=1g,mode=1777
     --tmpfs /run:rw,nosuid,nodev,size=64m,mode=0755
@@ -1006,12 +1010,12 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$ROOT/tests/assert.sh"
 assert_file "$ROOT/Containerfile"
 text=$(<"$ROOT/Containerfile")
-assert_contains "$text" 'sha256:8607a9064d4a571140998ae9e52a3b3fcf9cff361d04642d5971e6cd76d39e27'
+assert_contains "$text" 'sha256:4653dc205e772d0200f195ff333fe45157c5aa19385eab098f2af0517f982498'
 assert_contains "$text" 'CLAUDE_CODE_PROXY_VERSION=0.1.25'
 assert_contains "$text" '87d07bd4d993e6ee0f353b3489fb88cff646c44b139fd2af327226bdfe15f4e0'
 assert_contains "$text" 'npm ci --omit=dev'
 assert_contains "$text" 'shellcheck'
-assert_contains "$text" 'USER agent'
+assert_contains "$text" 'USER 1000:1000'
 assert_contains "$text" 'ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/container-entrypoint"]'
 assert_not_contains "$text" 'curl | sh'
 assert_not_contains "$text" 'ADD https://'
@@ -1033,7 +1037,7 @@ Expected: nonzero exit because `Containerfile` does not exist.
 Create `Containerfile`:
 
 ```dockerfile
-FROM docker.io/library/node:22-bookworm-slim@sha256:8607a9064d4a571140998ae9e52a3b3fcf9cff361d04642d5971e6cd76d39e27 AS runtime-deps
+FROM docker.io/library/node:22-trixie-slim@sha256:4653dc205e772d0200f195ff333fe45157c5aa19385eab098f2af0517f982498 AS runtime-deps
 
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
@@ -1087,7 +1091,7 @@ ENV HOME=/home/agent \
     XDG_CONFIG_HOME=/home/agent/.local/xdg-config \
     XDG_STATE_HOME=/home/agent/.local/state
 WORKDIR /workspace
-USER agent
+USER 1000:1000
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/container-entrypoint"]
 CMD ["run"]
 ```
@@ -1175,7 +1179,8 @@ start_shell() {
     --userns=keep-id:uid=1000,gid=1000 \
     --read-only --read-only-tmpfs=false \
     --cap-drop=ALL --security-opt=no-new-privileges \
-    --pids-limit=512 --pid=private --ipc=private --uts=private \
+    --pids-limit=512 --memory=8g --cpus=4 --log-driver=none
+    --pid=private --ipc=private --uts=private \
     --network slirp4netns:allow_host_loopback=false \
     --tmpfs /tmp:rw,nosuid,nodev,size=1g,mode=1777 \
     --tmpfs /run:rw,nosuid,nodev,size=64m,mode=0755 \
@@ -1532,8 +1537,8 @@ Create `THIRD_PARTY_NOTICES.md`:
 
 ## Node.js base image
 
-- Image: `docker.io/library/node:22-bookworm-slim`
-- Pinned Linux amd64 digest: `sha256:8607a9064d4a571140998ae9e52a3b3fcf9cff361d04642d5971e6cd76d39e27`
+- Image: `docker.io/library/node:22-trixie-slim`
+- Pinned Linux amd64 digest: `sha256:4653dc205e772d0200f195ff333fe45157c5aa19385eab098f2af0517f982498`
 - Source and licenses: <https://github.com/nodejs/docker-node>
 
 Claude, Claude Code, ChatGPT, Codex, GPT, Node.js, and related marks belong to their respective owners. This project is not affiliated with or endorsed by Anthropic, OpenAI, the `claude-code-proxy` maintainer, or the Node.js project.
