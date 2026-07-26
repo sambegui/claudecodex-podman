@@ -1,0 +1,289 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+IMAGE=${CLAUDECODEX_IMAGE:-localhost/claudecodex-podman:0.1.0}
+DEFAULT_STATE_VOLUME=claudecodex-podman-state
+STATE_VOLUME=$DEFAULT_STATE_VOLUME
+PROJECT_DIR=${CLAUDECODEX_PROJECT_DIR:-$PWD}
+ENV_FILE=${CLAUDECODEX_ENV_FILE:-}
+TRUST_CONFIG=0
+DRY_RUN=0
+FORCE=0
+COMMAND=
+
+usage() {
+  cat <<'USAGE'
+Usage: claudecodex [options] [command] [-- Claude arguments]
+Commands: build, auth, auth-status, run, doctor, config-diff, fresh, reset, shell
+Options:
+  --state-volume NAME  Select container-local state volume
+  --project-dir DIR    Select the only checkout mounted at /workspace
+  --env-file FILE      Read runtime tuning outside the mounted checkout
+  --trust-config       Explicitly enable project/user Claude customizations
+  --dry-run            Print Podman mutations/runs without performing them
+  --force              Skip reset confirmation
+USAGE
+}
+
+die() {
+  printf 'claudecodex: %s\n' "$*" >&2
+  exit 1
+}
+
+print_command() {
+  local arg escaped
+  printf 'DRY-RUN:'
+  for arg in "$@"; do
+    printf -v escaped '%q' "$arg"
+    escaped=${escaped//\\,/,}
+    printf ' %s' "$escaped"
+  done
+  printf '\n'
+}
+
+run_or_print() {
+  if [[ "$DRY_RUN" == 1 ]]; then
+    print_command "$@"
+  else
+    "$@"
+  fi
+}
+
+while (($#)); do
+  case "$1" in
+    --state-volume)
+      (($# >= 2)) || die '--state-volume needs a value'
+      STATE_VOLUME=$2
+      shift 2
+      ;;
+    --project-dir)
+      (($# >= 2)) || die '--project-dir needs a value'
+      PROJECT_DIR=$2
+      shift 2
+      ;;
+    --env-file)
+      (($# >= 2)) || die '--env-file needs a value'
+      ENV_FILE=$2
+      shift 2
+      ;;
+    --trust-config)
+      TRUST_CONFIG=1
+      shift
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    --force)
+      FORCE=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    build|auth|auth-status|run|doctor|config-diff|fresh|reset|shell)
+      COMMAND=$1
+      shift
+      break
+      ;;
+    --)
+      COMMAND=run
+      shift
+      break
+      ;;
+    *)
+      COMMAND=run
+      break
+      ;;
+  esac
+done
+PASSTHRU=("$@")
+if ((${#PASSTHRU[@]})) && [[ "${PASSTHRU[0]}" == -- ]]; then
+  PASSTHRU=("${PASSTHRU[@]:1}")
+fi
+COMMAND=${COMMAND:-run}
+
+[[ "$STATE_VOLUME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die 'invalid state volume name'
+command -v podman >/dev/null 2>&1 || die 'Podman is required'
+[[ "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || die 'Podman must run rootless'
+[[ "$(podman info --format '{{.Host.Arch}}')" == amd64 ]] || die 'initial image supports linux/amd64 only'
+
+canonical_workspace() {
+  local root home
+  root=$(realpath -e -- "$PROJECT_DIR") || die 'project path does not exist'
+  [[ -d "$root" ]] || die 'project path is not a directory'
+  home=$(realpath -e -- "$HOME")
+  if [[ "$root" == / || "$root" == "$home" ]]; then
+    die "refusing over-broad project path: $root"
+  fi
+  case "$home/" in
+    "$root/"*) die "refusing over-broad project path: $root" ;;
+  esac
+  printf '%s\n' "$root"
+}
+
+scan_sensitive_paths() {
+  local root=$1 path rel base lower
+  local -a blocked=()
+  while IFS= read -r -d '' path; do
+    rel=${path#"$root"/}
+    base=${path##*/}
+    lower=${base,,}
+    case "$lower" in
+      .env.example|.env.sample|.env.template|*.env.example|*.env.sample|*.env.template)
+        continue
+        ;;
+    esac
+    blocked+=("$rel")
+  done < <(
+    find "$root" -xdev \
+      \( -path "$root/.git" -o -path "$root/.git/*" \) -prune -o \
+      \( \
+        \( -type d \( -iname '.ssh' -o -iname '.aws' -o -iname '.config' -o -iname 'secrets' -o -iname '.secrets' -o -iname 'credentials' -o -iname '.credentials' \) \) -o \
+        \( -type f \( -name '.env' -o -name '.env.*' -o -name '*.env' -o -iname 'id_rsa' -o -iname 'id_dsa' -o -iname 'id_ecdsa' -o -iname 'id_ed25519' -o -iname '*.pem' -o -iname '*.key' -o -iname '*.p12' -o -iname '*.pfx' \) \) \
+      \) -print0
+  )
+  if [[ -f "$root/.git/config" ]] && grep -Eq 'https?://[^/@[:space:]]+:[^/@[:space:]]+@' "$root/.git/config"; then
+    blocked+=('.git/config')
+  fi
+  if ((${#blocked[@]})); then
+    printf '%s\n' "${blocked[@]}" | LC_ALL=C sort -u | while IFS= read -r rel; do
+      printf 'claudecodex: blocked sensitive path: %s\n' "$rel" >&2
+    done
+    return 1
+  fi
+}
+
+validate_env_file() {
+  [[ -n "$ENV_FILE" ]] || return 0
+  local root=$1 env_path mode perm
+  env_path=$(realpath -e -- "$ENV_FILE") || die 'env file does not exist'
+  case "$env_path" in
+    "$root"|"$root"/*) die 'env file must be outside the mounted checkout' ;;
+  esac
+  mode=$(stat -c '%a' "$env_path")
+  perm=$((8#$mode))
+  (( (perm & 077) == 0 )) || die 'env file must not be group/world accessible'
+  ENV_FILE=$env_path
+}
+
+ensure_volume() {
+  if ! podman volume exists "$STATE_VOLUME"; then
+    if [[ "$DRY_RUN" == 1 ]]; then
+      print_command podman volume create --label io.claudecodex.role=state "$STATE_VOLUME"
+    else
+      podman volume create --label io.claudecodex.role=state "$STATE_VOLUME" >/dev/null
+    fi
+  fi
+}
+
+reject_dangerous_args() {
+  local previous= arg
+  for arg in "${PASSTHRU[@]}"; do
+    case "$arg" in
+      --dangerously-skip-permissions|--allow-dangerously-skip-permissions|--permission-mode=bypass)
+        die "dangerous Claude permission flag is forbidden: $arg"
+        ;;
+    esac
+    if [[ "$previous" == --permission-mode && "$arg" == bypass ]]; then
+      die 'dangerous Claude permission mode is forbidden: bypass'
+    fi
+    previous=$arg
+  done
+}
+
+container_command() {
+  local state_mode=$1 network=$2 mount_workspace=$3 subcommand=$4
+  shift 4
+  local -a args=(
+    podman run --rm
+    --name "claudecodex-${subcommand}-$$"
+    --hostname claudecodex
+    --userns=keep-id:uid=1000,gid=1000
+    --read-only --read-only-tmpfs=false
+    --cap-drop=ALL --security-opt=no-new-privileges
+    --pids-limit=512 --memory=8g --cpus=4 --log-driver=none
+    --pid=private --ipc=private --uts=private
+    --network "$network"
+    --tmpfs /tmp:rw,nosuid,nodev,size=1g,mode=1777
+    --tmpfs /run:rw,nosuid,nodev,size=64m,mode=0755
+    --tmpfs /home/agent/.ssh:ro,nosuid,nodev,noexec,size=64k,mode=000
+    --tmpfs /home/agent/.aws:ro,nosuid,nodev,noexec,size=64k,mode=000
+    --tmpfs /home/agent/.config:ro,nosuid,nodev,noexec,size=64k,mode=000
+    --workdir /workspace
+  )
+  if [[ -t 0 && -t 1 ]]; then
+    args+=(--interactive --tty)
+  fi
+  if [[ "$state_mode" == rw ]]; then
+    args+=(--volume "$STATE_VOLUME:/home/agent:Z,U")
+  else
+    args+=(--volume "$STATE_VOLUME:/home/agent:Z,ro")
+  fi
+  if [[ "$mount_workspace" == yes ]]; then
+    args+=(--volume "$WORKSPACE:/workspace:Z,rw")
+  fi
+  [[ -z "$ENV_FILE" ]] || args+=(--env-file "$ENV_FILE")
+  args+=(--env "CLAUDECODEX_TRUST_CONFIG=$TRUST_CONFIG")
+  args+=("$IMAGE" "$subcommand" "$@")
+  run_or_print "${args[@]}"
+}
+
+case "$COMMAND" in
+  build)
+    run_or_print podman build --pull=always --tag "$IMAGE" "$SCRIPT_DIR"
+    ;;
+  auth)
+    ensure_volume
+    if [[ "$DRY_RUN" != 1 ]] && { [[ ! -t 0 ]] || [[ ! -t 1 ]]; }; then
+      die 'auth requires an interactive terminal'
+    fi
+    container_command rw slirp4netns:allow_host_loopback=false no auth "${PASSTHRU[@]}"
+    ;;
+  auth-status|doctor)
+    ensure_volume
+    container_command rw none no "$COMMAND" "${PASSTHRU[@]}"
+    ;;
+  config-diff)
+    podman volume exists "$STATE_VOLUME" || die "state volume does not exist: $STATE_VOLUME"
+    container_command ro none no config-diff "${PASSTHRU[@]}"
+    ;;
+  run|shell)
+    WORKSPACE=$(canonical_workspace)
+    scan_sensitive_paths "$WORKSPACE" || exit 1
+    validate_env_file "$WORKSPACE"
+    reject_dangerous_args
+    ensure_volume
+    container_command rw slirp4netns:allow_host_loopback=false yes "$COMMAND" "${PASSTHRU[@]}"
+    ;;
+  fresh)
+    WORKSPACE=$(canonical_workspace)
+    scan_sensitive_paths "$WORKSPACE" || exit 1
+    validate_env_file "$WORKSPACE"
+    if [[ "$DRY_RUN" != 1 ]] && { [[ ! -t 0 ]] || [[ ! -t 1 ]]; }; then
+      die 'fresh OAuth requires an interactive terminal'
+    fi
+    STATE_VOLUME="${DEFAULT_STATE_VOLUME}-fresh-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+    ensure_volume
+    printf 'created fresh state volume: %s\n' "$STATE_VOLUME"
+    container_command rw slirp4netns:allow_host_loopback=false no auth
+    container_command rw slirp4netns:allow_host_loopback=false yes run "${PASSTHRU[@]}"
+    ;;
+  reset)
+    podman volume exists "$STATE_VOLUME" || die "state volume does not exist: $STATE_VOLUME"
+    if [[ -n "$(podman ps -a --filter "volume=$STATE_VOLUME" -q)" ]]; then
+      die "state volume is in use: $STATE_VOLUME"
+    fi
+    printf 'state volume selected for reset: %s\n' "$STATE_VOLUME"
+    if [[ "$FORCE" != 1 && "$DRY_RUN" != 1 ]]; then
+      read -r -p "Type RESET to remove only this volume: " answer
+      [[ "$answer" == RESET ]] || die 'reset cancelled'
+    fi
+    run_or_print podman volume rm "$STATE_VOLUME"
+    ;;
+  *)
+    die "unknown command: $COMMAND"
+    ;;
+esac
