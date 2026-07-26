@@ -20,6 +20,6 @@ assert_contains "$example" 'CLAUDECODEX_CONTEXT=372000'
 assert_contains "$example" 'CLAUDECODEX_PORT=18765'
 assert_not_contains "$example" 'API_KEY='
 assert_not_contains "$example" 'AUTH_TOKEN='
-assert_not_contains "$example" 'SKIP_PERMISSIONS='
+assert_contains "$example" 'CLAUDECODEX_SKIP_PERMISSIONS=0'
 
 printf 'PASS: metadata contract\n'

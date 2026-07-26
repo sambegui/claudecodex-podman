@@ -14,6 +14,7 @@ EFFORT=${CLAUDECODEX_EFFORT:-max}
 CONTEXT=${CLAUDECODEX_CONTEXT:-372000}
 PORT=${CLAUDECODEX_PORT:-18765}
 TRUST_CONFIG=${CLAUDECODEX_TRUST_CONFIG:-0}
+SKIP_PERMISSIONS=${CLAUDECODEX_SKIP_PERMISSIONS:-0}
 
 fail() {
   printf 'container-entrypoint: %s\n' "$*" >&2
@@ -41,8 +42,8 @@ validate_tuning() {
     || fail 'invalid CLAUDECODEX_EFFORT'
   [[ "$TRUST_CONFIG" == 0 || "$TRUST_CONFIG" == 1 ]] \
     || fail 'CLAUDECODEX_TRUST_CONFIG must be 0 or 1'
-  [[ "${CLAUDECODEX_SKIP_PERMISSIONS:-0}" == 0 ]] \
-    || fail 'CLAUDECODEX_SKIP_PERMISSIONS is forbidden'
+  [[ "$SKIP_PERMISSIONS" == 0 || "$SKIP_PERMISSIONS" == 1 ]] \
+    || fail 'CLAUDECODEX_SKIP_PERMISSIONS must be 0 or 1'
 }
 
 validate_claude_args() {
@@ -123,6 +124,9 @@ run_claude() {
   wait_for_proxy
 
   local -a flags=(--model "$MODEL" --effort "$EFFORT")
+  if [[ "$SKIP_PERMISSIONS" == 1 ]]; then
+    flags+=(--dangerously-skip-permissions)
+  fi
   if [[ "$TRUST_CONFIG" == 1 ]]; then
     unset CLAUDE_CODE_DISABLE_CLAUDE_MDS
   else

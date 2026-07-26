@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Install shell tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes shellcheck
+
+      - name: Check shell syntax and style
+        run: |
+          bash -n claudecodex container/*.sh tests/*.sh
+          shellcheck -x claudecodex container/*.sh tests/*.sh
+
+      - name: Run contract tests
+        run: |
+          set -euo pipefail
+          for test in tests/test_*.sh; do
+            bash "$test"
+          done
+
+      - name: Scan the working tree and Git history for secrets
+        run: |
+          python3 tests/scan_secrets.py --working-tree
+          python3 tests/scan_secrets.py --history
+
+      - name: Audit production npm dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+  rootless-podman:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install rootless Podman tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes podman uidmap slirp4netns fuse-overlayfs jq
+
+      - name: Verify rootless execution boundary
+        run: |
+          set -euo pipefail
+          rootless=$(podman info --format '{{.Host.Security.Rootless}}')
+          arch=$(podman info --format '{{.Host.Arch}}')
+          test "$rootless" = true
+          test "$arch" = amd64
+
+      - name: Build pinned image without cache
+        run: podman build --pull=always --no-cache --tag localhost/claudecodex-podman:0.1.0 .
+
+      - name: Run bounded isolation smoke test
+        run: timeout --kill-after=10s 10m bash tests/smoke.sh

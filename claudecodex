@@ -6,8 +6,23 @@ IMAGE=${CLAUDECODEX_IMAGE:-localhost/claudecodex-podman:0.1.0}
 DEFAULT_STATE_VOLUME=claudecodex-podman-state
 STATE_VOLUME=$DEFAULT_STATE_VOLUME
 PROJECT_DIR=${CLAUDECODEX_PROJECT_DIR:-$PWD}
-ENV_FILE=${CLAUDECODEX_ENV_FILE:-}
+DEFAULT_ENV_FILE="$HOME/.local/share/claudecodex-podman/runtime.env"
+if [[ -v CLAUDECODEX_ENV_FILE ]]; then
+  ENV_FILE=$CLAUDECODEX_ENV_FILE
+elif [[ -f "$DEFAULT_ENV_FILE" ]]; then
+  ENV_FILE=$DEFAULT_ENV_FILE
+else
+  ENV_FILE=
+fi
 TRUST_CONFIG=0
+if [[ -v CLAUDECODEX_SKIP_PERMISSIONS ]]; then
+  SKIP_PERMISSIONS=$CLAUDECODEX_SKIP_PERMISSIONS
+  SKIP_PERMISSIONS_OVERRIDE=1
+else
+  SKIP_PERMISSIONS=0
+  SKIP_PERMISSIONS_OVERRIDE=0
+fi
+PODMAN_TIMEOUT=${CLAUDECODEX_PODMAN_TIMEOUT:-15}
 DRY_RUN=0
 FORCE=0
 COMMAND=
@@ -21,6 +36,9 @@ Options:
   --project-dir DIR    Select the only checkout mounted at /workspace
   --env-file FILE      Read runtime tuning outside the mounted checkout
   --trust-config       Explicitly enable project/user Claude customizations
+  --dangerously-skip-permissions
+                       Enable permission bypass for this run
+  --normal-permissions Force normal prompts, overriding private configuration
   --dry-run            Print Podman mutations/runs without performing them
   --force              Skip reset confirmation
 USAGE
@@ -29,6 +47,26 @@ USAGE
 die() {
   printf 'claudecodex: %s\n' "$*" >&2
   exit 1
+}
+
+podman_probe() {
+  local label=$1 output run_status
+  shift
+  set +e
+  output=$(timeout --kill-after=2s "${PODMAN_TIMEOUT}s" podman "$@")
+  run_status=$?
+  set -e
+  case "$run_status" in
+    0)
+      printf '%s' "$output"
+      ;;
+    124|137)
+      die "Podman $label timed out after ${PODMAN_TIMEOUT}s"
+      ;;
+    *)
+      die "Podman $label failed with exit status $run_status"
+      ;;
+  esac
 }
 
 print_command() {
@@ -71,6 +109,16 @@ while (($#)); do
       TRUST_CONFIG=1
       shift
       ;;
+    --dangerously-skip-permissions)
+      SKIP_PERMISSIONS=1
+      SKIP_PERMISSIONS_OVERRIDE=1
+      shift
+      ;;
+    --normal-permissions)
+      SKIP_PERMISSIONS=0
+      SKIP_PERMISSIONS_OVERRIDE=1
+      shift
+      ;;
     --dry-run)
       DRY_RUN=1
       shift
@@ -106,9 +154,16 @@ fi
 COMMAND=${COMMAND:-run}
 
 [[ "$STATE_VOLUME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die 'invalid state volume name'
+[[ "$SKIP_PERMISSIONS" == 0 || "$SKIP_PERMISSIONS" == 1 ]] || die 'CLAUDECODEX_SKIP_PERMISSIONS must be 0 or 1'
+if [[ ! "$PODMAN_TIMEOUT" =~ ^[0-9]+$ ]] || ((PODMAN_TIMEOUT < 1 || PODMAN_TIMEOUT > 120)); then
+  die 'CLAUDECODEX_PODMAN_TIMEOUT must be an integer from 1 to 120'
+fi
 command -v podman >/dev/null 2>&1 || die 'Podman is required'
-[[ "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || die 'Podman must run rootless'
-[[ "$(podman info --format '{{.Host.Arch}}')" == amd64 ]] || die 'initial image supports linux/amd64 only'
+command -v timeout >/dev/null 2>&1 || die 'GNU timeout is required'
+rootless=$(podman_probe 'rootless probe' info --format '{{.Host.Security.Rootless}}') || exit $?
+[[ "$rootless" == true ]] || die 'Podman must run rootless'
+arch=$(podman_probe 'architecture probe' info --format '{{.Host.Arch}}') || exit $?
+[[ "$arch" == amd64 ]] || die 'initial image supports linux/amd64 only'
 
 canonical_workspace() {
   local root home
@@ -158,11 +213,16 @@ scan_sensitive_paths() {
 
 validate_env_file() {
   [[ -n "$ENV_FILE" ]] || return 0
-  local root=$1 env_path mode perm
+  local root=${1:-} env_path mode owner perm
   env_path=$(realpath -e -- "$ENV_FILE") || die 'env file does not exist'
-  case "$env_path" in
-    "$root"|"$root"/*) die 'env file must be outside the mounted checkout' ;;
-  esac
+  [[ -f "$env_path" && -r "$env_path" ]] || die 'env file must be a readable regular file'
+  owner=$(stat -c '%u' "$env_path")
+  [[ "$owner" == "$(id -u)" ]] || die 'env file must be owned by the current user'
+  if [[ -n "$root" ]]; then
+    case "$env_path" in
+      "$root"|"$root"/*) die 'env file must be outside the mounted checkout' ;;
+    esac
+  fi
   mode=$(stat -c '%a' "$env_path")
   perm=$((8#$mode))
   (( (perm & 077) == 0 )) || die 'env file must not be group/world accessible'
@@ -226,6 +286,9 @@ container_command() {
   fi
   [[ -z "$ENV_FILE" ]] || args+=(--env-file "$ENV_FILE")
   args+=(--env "CLAUDECODEX_TRUST_CONFIG=$TRUST_CONFIG")
+  if [[ "$SKIP_PERMISSIONS_OVERRIDE" == 1 || -z "$ENV_FILE" ]]; then
+    args+=(--env "CLAUDECODEX_SKIP_PERMISSIONS=$SKIP_PERMISSIONS")
+  fi
   args+=("$IMAGE" "$subcommand" "$@")
   run_or_print "${args[@]}"
 }
@@ -235,6 +298,7 @@ case "$COMMAND" in
     run_or_print podman build --pull=always --tag "$IMAGE" "$SCRIPT_DIR"
     ;;
   auth)
+    validate_env_file
     ensure_volume
     if [[ "$DRY_RUN" != 1 ]] && { [[ ! -t 0 ]] || [[ ! -t 1 ]]; }; then
       die 'auth requires an interactive terminal'
@@ -242,10 +306,12 @@ case "$COMMAND" in
     container_command rw slirp4netns:allow_host_loopback=false no auth "${PASSTHRU[@]}"
     ;;
   auth-status|doctor)
+    validate_env_file
     ensure_volume
     container_command rw none no "$COMMAND" "${PASSTHRU[@]}"
     ;;
   config-diff)
+    validate_env_file
     podman volume exists "$STATE_VOLUME" || die "state volume does not exist: $STATE_VOLUME"
     container_command ro none no config-diff "${PASSTHRU[@]}"
     ;;

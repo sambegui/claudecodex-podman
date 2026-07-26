@@ -1,16 +1,18 @@
 # Rootless Podman claudecodex Harness Implementation Plan
 
+> **Status:** Implemented historical plan. The permission policy was subsequently revised for publication: normal prompts are the repository default, while validated host options or a private mode-`0600` runtime file can opt in to bypass. Current code, tests, the design spec, and README are authoritative where old task snippets differ.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build a reproducible rootless-Podman harness that runs the real Claude Code UI through a container-loopback `claude-code-proxy`, authenticates to Codex with proxy-owned OAuth, defaults to GPT-5.6-sol, and exposes only one selected checkout plus one container-state volume.
 
-**Architecture:** A checksum-pinned image contains Claude Code and `claude-code-proxy`; a PID-1 entrypoint supervises the proxy and Claude processes. A single host wrapper owns build, OAuth, run, sensitive-path refusal, clean-state recovery, reset, and inspection commands. Default Claude startup uses safe mode and rejects dangerous permission bypasses.
+**Architecture:** A checksum-pinned image contains Claude Code and `claude-code-proxy`; a PID-1 entrypoint supervises the proxy and Claude processes. A single host wrapper owns build, OAuth, run, sensitive-path refusal, clean-state recovery, reset, and inspection commands. Default Claude startup uses safe mode and normal permission prompts; bypass requires a validated host opt-in.
 
 **Tech Stack:** Bash 5.2, rootless Podman 5.x, OCI/Containerfile, Node.js 22, `@anthropic-ai/claude-code` 2.1.220, `claude-code-proxy` 0.1.25, shell-based tests, jq, ShellCheck in a disposable image build stage.
 
 ## Global Constraints
 
-- Work only in `/home/samuel/projects/claudecodex-podman` on branch `design/rootless-podman-harness`; never implement on `main`.
+- Work only in the isolated feature checkout; never implement directly on `main`.
 - Initial runtime target is Linux/amd64 and rootless Podman 5.x.
 - Pin the base image to `docker.io/library/node:22-trixie-slim@sha256:4653dc205e772d0200f195ff333fe45157c5aa19385eab098f2af0517f982498`.
 - Pin Claude Code to `2.1.220` through `package-lock.json`.
@@ -20,7 +22,7 @@
 - Do not use `curl | sh`, unverified downloads, host-home mounts, private-key copies, browser-profile mounts, cloud-credential mounts, host networking, published ports, privileged mode, devices, or container-engine sockets.
 - Keep proxy-owned OAuth under `~/.codex/claude-code-proxy`, Claude state under `~/.claude`, and all mutable runtime state in one named volume mounted at `/home/agent`.
 - Default to `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, `claude --safe-mode`, normal permission prompts, GPT-5.6-sol, max effort, and a 372,000-token context setting.
-- Reject `--dangerously-skip-permissions`, every explicit `--permission-mode` option, and nonzero `CLAUDECODEX_SKIP_PERMISSIONS`. Permit the user-authorized `--allow-dangerously-skip-permissions`, which does not activate bypass by default.
+- Reject every explicit `--permission-mode` option and duplicate bypass arguments after the command. Permit bypass only through the validated host option or a mode-`0600` private runtime file; `--normal-permissions` overrides private configuration.
 - Keep proxy traffic capture disabled.
 - OAuth is an operator gate; tests may verify missing-auth failure but must not start or fake a real provider login.
 
@@ -1352,7 +1354,7 @@ Create `README.md` with this operational content, preserving the five opening bu
 ## Build
 
 ```bash
-cd /home/samuel/projects/claudecodex-podman
+cd /path/to/claudecodex-podman
 ./claudecodex build
 ```
 

@@ -14,6 +14,15 @@
 - Source: <https://github.com/raine/claude-code-proxy>
 - Linux amd64 archive SHA-256: `87d07bd4d993e6ee0f353b3489fb88cff646c44b139fd2af327226bdfe15f4e0`
 - License: MIT.
+- Upstream notice: `Copyright (c) 2026 Raine Virta`.
+
+## Design reference
+
+- Project: `karem505/claudecodex`.
+- Source: <https://github.com/karem505/claudecodex>.
+- Role: design inspiration; the reference repository is not installed or vendored by this harness.
+- License: MIT.
+- Upstream notice: `Copyright (c) 2026 karem505`.
 
 ## Node.js base image
 

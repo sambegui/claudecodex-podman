@@ -5,7 +5,8 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$ROOT/tests/assert.sh"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-mkdir -p "$TMP/bin" "$TMP/work"
+mkdir -p "$TMP/bin" "$TMP/work" "$TMP/home"
+export HOME="$TMP/home"
 git -C "$TMP/work" init -q
 export PODMAN_LOG="$TMP/podman.log"
 
@@ -14,6 +15,9 @@ cat >"$TMP/bin/podman" <<'FAKE'
 set -euo pipefail
 printf '%q ' "$@" >>"$PODMAN_LOG"
 printf '\n' >>"$PODMAN_LOG"
+if [[ "${PODMAN_HANG_INFO:-0}" == 1 && "${1:-}" == info ]]; then
+  sleep 5
+fi
 case "${1:-}" in
   info)
     case "$*" in
@@ -43,6 +47,33 @@ assert_contains "$out" '--security-opt=no-new-privileges'
 assert_contains "$out" '--memory=8g'
 assert_contains "$out" '--cpus=4'
 assert_contains "$out" '--log-driver=none'
+assert_contains "$out" 'CLAUDECODEX_SKIP_PERMISSIONS=0'
+bypass_out=$(cd "$TMP/work" && "$ROOT/claudecodex" --dangerously-skip-permissions --dry-run run)
+assert_contains "$bypass_out" 'CLAUDECODEX_SKIP_PERMISSIONS=1'
+normal_out=$(cd "$TMP/work" && CLAUDECODEX_SKIP_PERMISSIONS=1 "$ROOT/claudecodex" --normal-permissions --dry-run run)
+assert_contains "$normal_out" 'CLAUDECODEX_SKIP_PERMISSIONS=0'
+printf 'CLAUDECODEX_SKIP_PERMISSIONS=1\n' >"$TMP/runtime.env"
+chmod 0600 "$TMP/runtime.env"
+env_file_out=$(cd "$TMP/work" && "$ROOT/claudecodex" --env-file "$TMP/runtime.env" --dry-run run)
+assert_contains "$env_file_out" "--env-file $TMP/runtime.env"
+assert_not_contains "$env_file_out" 'CLAUDECODEX_SKIP_PERMISSIONS='
+if (cd "$TMP/work" && "$ROOT/claudecodex" --env-file "$TMP" --dry-run run >"$TMP/out" 2>"$TMP/err"); then
+  fail 'run accepted a non-regular env-file path'
+fi
+assert_contains "$(<"$TMP/err")" 'env file must be a readable regular file'
+
+install -d -m 0700 "$HOME/.local/share/claudecodex-podman"
+printf 'CLAUDECODEX_SKIP_PERMISSIONS=1\n' >"$HOME/.local/share/claudecodex-podman/runtime.env"
+chmod 0600 "$HOME/.local/share/claudecodex-podman/runtime.env"
+auto_env_out=$(cd "$TMP/work" && "$ROOT/claudecodex" --dry-run run)
+assert_contains "$auto_env_out" "--env-file $HOME/.local/share/claudecodex-podman/runtime.env"
+assert_not_contains "$auto_env_out" 'CLAUDECODEX_SKIP_PERMISSIONS='
+chmod 0644 "$HOME/.local/share/claudecodex-podman/runtime.env"
+if "$ROOT/claudecodex" --dry-run auth >"$TMP/out" 2>"$TMP/err"; then
+  fail 'auth accepted an insecure private runtime file'
+fi
+assert_contains "$(<"$TMP/err")" 'env file must not be group/world accessible'
+chmod 0600 "$HOME/.local/share/claudecodex-podman/runtime.env"
 assert_contains "$out" "$TMP/work:/workspace:Z,rw"
 assert_contains "$out" 'claudecodex-podman-state:/home/agent:Z,U'
 assert_not_contains "$out" "$HOME:/home"
@@ -75,6 +106,16 @@ if (cd "$TMP/work" && "$ROOT/claudecodex" --dry-run run -- --dangerously-skip-pe
   fail 'run accepted a dangerous permission flag'
 fi
 assert_contains "$(<"$TMP/err")" 'dangerous Claude permission flag is forbidden'
+
+if (cd "$TMP/work" && CLAUDECODEX_SKIP_PERMISSIONS=2 "$ROOT/claudecodex" --dry-run run >"$TMP/out" 2>"$TMP/err"); then
+  fail 'run accepted an invalid permission environment value'
+fi
+assert_contains "$(<"$TMP/err")" 'CLAUDECODEX_SKIP_PERMISSIONS must be 0 or 1'
+
+if (cd "$TMP/work" && PODMAN_HANG_INFO=1 CLAUDECODEX_PODMAN_TIMEOUT=1 "$ROOT/claudecodex" --dry-run run >"$TMP/out" 2>"$TMP/err"); then
+  fail 'run accepted a stalled Podman preflight'
+fi
+assert_contains "$(<"$TMP/err")" 'Podman rootless probe timed out after 1s'
 
 : >"$PODMAN_LOG"
 "$ROOT/claudecodex" --state-volume test-reset --force reset >/dev/null

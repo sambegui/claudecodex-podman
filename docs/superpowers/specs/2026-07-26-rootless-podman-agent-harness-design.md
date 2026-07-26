@@ -2,7 +2,7 @@
 
 **Date:** 2026-07-26  
 **Status:** Approved  
-**Target repository:** `/home/samuel/projects/claudecodex-podman`  
+**Target repository:** this checkout
 **Initial platform:** Linux/amd64 with rootless Podman 5.x
 
 ## 1. Purpose
@@ -27,7 +27,7 @@ The project is created from scratch. The reference repository is analytical inpu
 3. Use the proxy's Codex OAuth device-code flow. The proxy does not reuse native Codex credentials.
 4. Default to `gpt-5.6-sol` with `max` reasoning effort and a configurable 372,000-token context window.
 5. Keep the proxy on container loopback only. Publish no host port.
-6. Keep normal Claude Code permission prompts. Never add `--dangerously-skip-permissions` by default. The explicitly user-authorized `--allow-dangerously-skip-permissions` may pass through because it exposes an option without activating bypass at launch.
+6. Keep normal Claude Code permission prompts as the public default. Permit bypass only through the validated host option or a mode-`0600` private runtime file outside the checkout; `--normal-permissions` overrides private configuration for one invocation. Reject user-supplied duplicate `--dangerously-skip-permissions` arguments after the command and every explicit `--permission-mode` override.
 7. Disable all inherited Claude configuration and instruction sources by default. Trust requires an explicit launch flag.
 8. Persist container-local state in one named volume. Mount no host home, secrets, keys, browser profile, container-engine socket, or cloud credential directory.
 
@@ -223,7 +223,7 @@ The wrapper and entrypoint fail closed with actionable messages for:
 - Missing or expired proxy OAuth.
 - Proxy failure or readiness timeout.
 - GPT-5.6-sol unavailable to the authenticated subscription.
-- Unsupported request to enable dangerous Claude permission bypass.
+- Invalid permission setting, explicit `--permission-mode` override, or duplicate bypass argument outside the validated host-option boundary.
 - Reset target missing, ambiguous, or in use.
 
 The proxy's structured logs remain in the state volume. Traffic capture remains disabled because it can retain prompts, source code, tool inputs, and model output.

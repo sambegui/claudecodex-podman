@@ -71,12 +71,19 @@ assert_contains "$(<"$TMP/err")" 'OAuth is missing or expired'
 "${common_env[@]}" "$ROOT/container/entrypoint.sh" run -p hello
 claude_log=$(<"$FAKE_CLAUDE_LOG")
 assert_contains "$claude_log" '--safe-mode'
+assert_not_contains "$claude_log" '--dangerously-skip-permissions'
 assert_contains "$claude_log" '--model gpt-5.6-sol'
 assert_contains "$claude_log" '--effort max'
 assert_contains "$claude_log" "BASE=http://127.0.0.1:$PORT"
 assert_contains "$claude_log" 'MODEL=gpt-5.6-sol'
 assert_contains "$claude_log" 'DISABLE_MDS=1'
 assert_contains "$claude_log" 'CCP_TRAFFIC_LOG=0'
+
+"${common_env[@]}" CLAUDECODEX_SKIP_PERMISSIONS=1 "$ROOT/container/entrypoint.sh" run -p hello
+assert_contains "$(<"$FAKE_CLAUDE_LOG")" '--dangerously-skip-permissions'
+
+"${common_env[@]}" CLAUDECODEX_SKIP_PERMISSIONS=0 "$ROOT/container/entrypoint.sh" run -p hello
+assert_not_contains "$(<"$FAKE_CLAUDE_LOG")" '--dangerously-skip-permissions'
 
 CLAUDECODEX_TRUST_CONFIG=1 "${common_env[@]}" "$ROOT/container/entrypoint.sh" run -p hello
 assert_not_contains "$(<"$FAKE_CLAUDE_LOG")" '--safe-mode'
@@ -95,9 +102,9 @@ if "${common_env[@]}" "$ROOT/container/entrypoint.sh" run --dangerously-skip-per
 fi
 assert_contains "$(<"$TMP/err")" 'forbidden permission option'
 
-if "${common_env[@]}" CLAUDECODEX_SKIP_PERMISSIONS=1 "$ROOT/container/entrypoint.sh" run >"$TMP/out" 2>"$TMP/err"; then
-  fail 'entrypoint accepted skip-permissions environment'
+if "${common_env[@]}" CLAUDECODEX_SKIP_PERMISSIONS=2 "$ROOT/container/entrypoint.sh" run >"$TMP/out" 2>"$TMP/err"; then
+  fail 'entrypoint accepted invalid skip-permissions environment'
 fi
-assert_contains "$(<"$TMP/err")" 'CLAUDECODEX_SKIP_PERMISSIONS is forbidden'
+assert_contains "$(<"$TMP/err")" 'CLAUDECODEX_SKIP_PERMISSIONS must be 0 or 1'
 
 printf 'PASS: container entrypoint\n'
