@@ -8,6 +8,12 @@ assert_file "$ROOT/THIRD_PARTY_NOTICES.md"
 assert_file "$ROOT/LICENSE"
 assert_file "$ROOT/SECURITY.md"
 readme=$(<"$ROOT/README.md")
+assert_contains "$readme" 'actions/workflows/ci.yml/badge.svg'
+assert_contains "$readme" 'img.shields.io/badge/License-MIT-green.svg'
+assert_contains "$readme" 'img.shields.io/badge/shell-bash-'
+assert_contains "$readme" 'img.shields.io/badge/platform-Linux%2Famd64-'
+assert_contains "$readme" 'img.shields.io/badge/model-GPT--5.6%20Sol-'
+assert_not_contains "$readme" 'macOS'
 assert_contains "$readme" './claudecodex build'
 assert_contains "$readme" './claudecodex auth'
 assert_contains "$readme" 'claudecodex-podman run'

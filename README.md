@@ -1,5 +1,7 @@
 # claudecodex on rootless Podman
 
+[![CI](https://github.com/sambegui/claudecodex-podman/actions/workflows/ci.yml/badge.svg)](https://github.com/sambegui/claudecodex-podman/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) ![Shell: Bash](https://img.shields.io/badge/shell-bash-0b4f6c?logo=gnubash&logoColor=white) ![Platform: Linux/amd64](https://img.shields.io/badge/platform-Linux%2Famd64-lightgrey?logo=linux&logoColor=black) ![Model: GPT-5.6 Sol](https://img.shields.io/badge/model-GPT--5.6%20Sol-f97316)
+
 - A newly built, digest/checksum-pinned image runs Claude Code and `claude-code-proxy`; it imports no prior agent state or governance instructions.
 - `claudecodex` launches the real Claude Code UI, which talks to the proxy only on container loopback `127.0.0.1:18765` and streams GPT-5.6-sol responses back.
 - Rootless Podman mounts exactly one selected checkout at `/workspace` plus one named state volume at `/home/agent`; it never mounts the host home, private keys, cloud credentials, browser profile, or container-engine socket.
