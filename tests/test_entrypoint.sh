@@ -82,6 +82,11 @@ CLAUDECODEX_TRUST_CONFIG=1 "${common_env[@]}" "$ROOT/container/entrypoint.sh" ru
 assert_not_contains "$(<"$FAKE_CLAUDE_LOG")" '--safe-mode'
 assert_contains "$(<"$FAKE_CLAUDE_LOG")" 'DISABLE_MDS='
 
+if "${common_env[@]}" "$ROOT/container/entrypoint.sh" run --permission-mode=plan >"$TMP/out" 2>"$TMP/err"; then
+  fail 'entrypoint accepted a permission-mode override'
+fi
+assert_contains "$(<"$TMP/err")" 'forbidden permission option'
+
 if "${common_env[@]}" "$ROOT/container/entrypoint.sh" run --dangerously-skip-permissions >"$TMP/out" 2>"$TMP/err"; then
   fail 'entrypoint accepted dangerous permission bypass'
 fi

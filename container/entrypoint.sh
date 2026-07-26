@@ -31,10 +31,12 @@ prepare_home() {
 }
 
 validate_tuning() {
-  [[ "$PORT" =~ ^[0-9]+$ ]] && ((PORT > 0 && PORT < 65536)) \
-    || fail 'invalid CLAUDECODEX_PORT'
-  [[ "$CONTEXT" =~ ^[0-9]+$ ]] && ((CONTEXT >= 1000)) \
-    || fail 'invalid CLAUDECODEX_CONTEXT'
+  if [[ ! "$PORT" =~ ^[0-9]+$ ]] || ((PORT <= 0 || PORT >= 65536)); then
+    fail 'invalid CLAUDECODEX_PORT'
+  fi
+  if [[ ! "$CONTEXT" =~ ^[0-9]+$ ]] || ((CONTEXT < 1000)); then
+    fail 'invalid CLAUDECODEX_CONTEXT'
+  fi
   [[ "$EFFORT" =~ ^(low|medium|high|xhigh|max)$ ]] \
     || fail 'invalid CLAUDECODEX_EFFORT'
   [[ "$TRUST_CONFIG" == 0 || "$TRUST_CONFIG" == 1 ]] \
@@ -44,16 +46,16 @@ validate_tuning() {
 }
 
 validate_claude_args() {
-  local previous= arg
+  local arg
   for arg in "$@"; do
     case "$arg" in
-      --dangerously-skip-permissions|--allow-dangerously-skip-permissions|--permission-mode=bypass)
+      --permission-mode|--permission-mode=*)
+        fail "forbidden permission option: $arg"
+        ;;
+      --dangerously-skip-permissions|--allow-dangerously-skip-permissions)
         fail "forbidden permission option: $arg"
         ;;
     esac
-    if [[ "$previous" == --permission-mode && "$arg" == bypass ]]; then
-      fail 'forbidden permission option: --permission-mode bypass'
-    fi
     if [[ "$TRUST_CONFIG" != 1 ]]; then
       case "$arg" in
         --settings|--settings=*|--setting-sources|--setting-sources=*|--mcp-config|--mcp-config=*|--plugin-dir|--plugin-dir=*)
@@ -61,7 +63,6 @@ validate_claude_args() {
           ;;
       esac
     fi
-    previous=$arg
   done
 }
 

@@ -180,17 +180,16 @@ ensure_volume() {
 }
 
 reject_dangerous_args() {
-  local previous= arg
+  local arg
   for arg in "${PASSTHRU[@]}"; do
     case "$arg" in
-      --dangerously-skip-permissions|--allow-dangerously-skip-permissions|--permission-mode=bypass)
+      --permission-mode|--permission-mode=*)
+        die "permission-mode overrides are forbidden: $arg"
+        ;;
+      --dangerously-skip-permissions|--allow-dangerously-skip-permissions)
         die "dangerous Claude permission flag is forbidden: $arg"
         ;;
     esac
-    if [[ "$previous" == --permission-mode && "$arg" == bypass ]]; then
-      die 'dangerous Claude permission mode is forbidden: bypass'
-    fi
-    previous=$arg
   done
 }
 
@@ -201,17 +200,17 @@ container_command() {
     podman run --rm
     --name "claudecodex-${subcommand}-$$"
     --hostname claudecodex
-    --userns=keep-id:uid=1000,gid=1000
+    "--userns=keep-id:uid=1000,gid=1000"
     --read-only --read-only-tmpfs=false
     --cap-drop=ALL --security-opt=no-new-privileges
     --pids-limit=512 --memory=8g --cpus=4 --log-driver=none
     --pid=private --ipc=private --uts=private
     --network "$network"
-    --tmpfs /tmp:rw,nosuid,nodev,size=1g,mode=1777
-    --tmpfs /run:rw,nosuid,nodev,size=64m,mode=0755
-    --tmpfs /home/agent/.ssh:ro,nosuid,nodev,noexec,size=64k,mode=000
-    --tmpfs /home/agent/.aws:ro,nosuid,nodev,noexec,size=64k,mode=000
-    --tmpfs /home/agent/.config:ro,nosuid,nodev,noexec,size=64k,mode=000
+    --tmpfs "/tmp:rw,nosuid,nodev,size=1g,mode=1777"
+    --tmpfs "/run:rw,nosuid,nodev,size=64m,mode=0755"
+    --tmpfs "/home/agent/.ssh:ro,nosuid,nodev,noexec,size=64k,mode=000"
+    --tmpfs "/home/agent/.aws:ro,nosuid,nodev,noexec,size=64k,mode=000"
+    --tmpfs "/home/agent/.config:ro,nosuid,nodev,noexec,size=64k,mode=000"
     --workdir /workspace
   )
   if [[ -t 0 && -t 1 ]]; then

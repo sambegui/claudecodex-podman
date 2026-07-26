@@ -63,6 +63,11 @@ if "$ROOT/claudecodex" --project-dir "$HOME" --dry-run run >"$TMP/out" 2>"$TMP/e
 fi
 assert_contains "$(<"$TMP/err")" 'refusing over-broad project path'
 
+if (cd "$TMP/work" && "$ROOT/claudecodex" --dry-run run -- --permission-mode=plan >"$TMP/out" 2>"$TMP/err"); then
+  fail 'run accepted a permission-mode override'
+fi
+assert_contains "$(<"$TMP/err")" 'permission-mode overrides are forbidden'
+
 if (cd "$TMP/work" && "$ROOT/claudecodex" --dry-run run -- --dangerously-skip-permissions >"$TMP/out" 2>"$TMP/err"); then
   fail 'run accepted a dangerous permission flag'
 fi
