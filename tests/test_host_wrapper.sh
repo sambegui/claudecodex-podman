@@ -68,6 +68,9 @@ if (cd "$TMP/work" && "$ROOT/claudecodex" --dry-run run -- --permission-mode=pla
 fi
 assert_contains "$(<"$TMP/err")" 'permission-mode overrides are forbidden'
 
+allowed=$(cd "$TMP/work" && "$ROOT/claudecodex" --dry-run run -- --allow-dangerously-skip-permissions)
+assert_contains "$allowed" '--allow-dangerously-skip-permissions'
+
 if (cd "$TMP/work" && "$ROOT/claudecodex" --dry-run run -- --dangerously-skip-permissions >"$TMP/out" 2>"$TMP/err"); then
   fail 'run accepted a dangerous permission flag'
 fi

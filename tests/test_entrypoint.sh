@@ -87,6 +87,9 @@ if "${common_env[@]}" "$ROOT/container/entrypoint.sh" run --permission-mode=plan
 fi
 assert_contains "$(<"$TMP/err")" 'forbidden permission option'
 
+"${common_env[@]}" "$ROOT/container/entrypoint.sh" run --allow-dangerously-skip-permissions
+assert_contains "$(<"$FAKE_CLAUDE_LOG")" '--allow-dangerously-skip-permissions'
+
 if "${common_env[@]}" "$ROOT/container/entrypoint.sh" run --dangerously-skip-permissions >"$TMP/out" 2>"$TMP/err"; then
   fail 'entrypoint accepted dangerous permission bypass'
 fi

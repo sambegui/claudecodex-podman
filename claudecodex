@@ -186,7 +186,7 @@ reject_dangerous_args() {
       --permission-mode|--permission-mode=*)
         die "permission-mode overrides are forbidden: $arg"
         ;;
-      --dangerously-skip-permissions|--allow-dangerously-skip-permissions)
+      --dangerously-skip-permissions)
         die "dangerous Claude permission flag is forbidden: $arg"
         ;;
     esac

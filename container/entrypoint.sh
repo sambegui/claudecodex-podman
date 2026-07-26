@@ -52,7 +52,7 @@ validate_claude_args() {
       --permission-mode|--permission-mode=*)
         fail "forbidden permission option: $arg"
         ;;
-      --dangerously-skip-permissions|--allow-dangerously-skip-permissions)
+      --dangerously-skip-permissions)
         fail "forbidden permission option: $arg"
         ;;
     esac
