@@ -1,0 +1,10 @@
+{
+  "name": "claudecodex-podman-image",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Locked image dependency manifest for the rootless claudecodex harness",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.220"
+  }
+}
